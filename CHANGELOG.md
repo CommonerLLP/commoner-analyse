@@ -11,6 +11,20 @@ researchers who pin a tag and want to know what they are pinning to.
 
 ## [Unreleased]
 
+## [2.8.4] — 2026-12-30
+
+### Changed
+
+- **`commoner-probe` pin moves `0.26.0` to `0.35.0`.** No public surface of this
+  package changes. The bump lets downstream consumers install `commoner-probe`
+  `0.35.0` alongside this package without hitting `ResolutionImpossible`.
+
+  Between `0.26.0` and `0.35.0`, probe hardened `http_client` (TLS chain
+  handling, redirect checks, robots errors, HTML refusal), added Rajya Sabha
+  term methods to `members`, switched digit checks in `parliament_qa_api` to
+  `isdecimal()`, and marked non-bucket errors as partial runs in `runlog`.
+  No production code in this package changes.
+
 ## [2.8.3] — 2026-11-16
 
 ### Changed
