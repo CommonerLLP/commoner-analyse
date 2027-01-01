@@ -62,8 +62,8 @@ commoner-analyse mp-summary           # Aggregate MP assertion rates
 
 ## Commands that assume no legislature
 
-These five work on any corpus. They exist because the capability sat here,
-importable only, while other projects rebuilt it by hand.
+These nine commands work on any corpus. They expose pure-stdlib tools
+from the CLI so sibling projects do not rebuild them by hand.
 
 ```bash
 # One canonical key per name. The token sort makes it order-independent, so
@@ -71,12 +71,23 @@ importable only, while other projects rebuilt it by hand.
 commoner-analyse normalize-names --file names.txt
 commoner-analyse normalize-names --file names.txt --slug
 
-# Refuse a pooled statistic that falls outside its stratum range. Exits
-# non-zero, so a pipeline stops instead of publishing.
+# Gate 1: refuse pooling across strata with uneven extraction completeness.
+commoner-analyse check-coverage strata.jsonl --stratum-key district --min-share 0.8
+
+# Gate 2: refuse a pooled statistic that falls outside its stratum range.
 commoner-analyse check-pooling --pooled 0.047 --strata 0.44,0.68
 
-# Refuse a per-unit rate computed over rows that are not units.
+# Gate 3: measure whether join-dropped rows bias the kept estimate.
+commoner-analyse check-exclusion --kept kept.jsonl --dropped dropped.jsonl --measure-key beyond_1km
+
+# Gate 4: refuse a per-unit rate computed over rows that are not units.
 commoner-analyse check-units rows.jsonl --unit-key shrid2
+
+# Gate 5: distinguish not_asked from asked_zero and asked_withheld across waves.
+commoner-analyse check-variable panel.jsonl --variable pub_lib --wave-key year
+
+# Gate 6: refuse silent cross-vintage, cross-break, or cross-boundary joins.
+commoner-analyse check-vintage --frame enrolment=2021-22 --frame policy=2022-23 --breaks 2022-23
 
 # Name any staged record whose split flag its own fields do not support.
 commoner-analyse check-claims staging.jsonl

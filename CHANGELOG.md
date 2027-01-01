@@ -11,6 +11,17 @@ researchers who pin a tag and want to know what they are pinning to.
 
 ## [Unreleased]
 
+### Added
+
+- **All six callable Inference Gates in `inference_gates.py` plus four CLI checks.**
+  Added Gate 1 (`build_coverage_verdict`, `assert_coverage_valid`, `coverage_gate`),
+  Gate 3 (`build_exclusion_verdict`, `assert_exclusion_bounded`, `exclusion_bias`),
+  Gate 5 (`build_instrument_verdict`, `assert_variable_present`, `variable_presence`),
+  and Gate 6 (`FrameVintage`, `build_vintage_verdict`, `assert_vintage_compatible`),
+  with matching `check-coverage`, `check-exclusion`, `check-variable`, and
+  `check-vintage` CLI commands. Tightened Gate 2 to reject non-finite and boolean
+  values.
+
 ### Fixed
 
 - **`unclassified_count` and `records_unclassified` now count unknown labels.**

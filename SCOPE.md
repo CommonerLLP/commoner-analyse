@@ -33,9 +33,10 @@ can act on is this repo's whole job.
    sync with the taxonomy above. They have drifted before.
 5. **Dossiers and graph** — `mp-dossier`, `ministry-dossier`, `build-graph`.
 6. **Inference gates** — `inference_gates.py`. Whether an aggregate is
-   entitled to exist, asked before it is quoted. Gate 2 refuses a pooled
-   figure outside its stratum range. Gate 4 refuses a per-unit rate computed
-   over rows that are not units. Filed as REQ-0055.
+   entitled to exist, asked before it is quoted. Gates 1–6 cover stratum
+   coverage, pooled-versus-stratified bounds, join-exclusion direction,
+   unit-per-row integrity, instrument silence, and vintage compatibility.
+   Gate 7 documents same-frame controls. Filed as REQ-0055.
 7. **Labelling ops** — `staging.py`, `fragment_merge.py`. Cut the reading
    file for a labelling pass. Reconcile by key the fragments a fleet writes
    back. Ported under REQ-0059.
