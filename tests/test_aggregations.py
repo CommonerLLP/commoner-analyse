@@ -148,6 +148,32 @@ class MpSummaryTests(unittest.TestCase):
             row = json.loads((out / "mp_summary.jsonl").read_text().splitlines()[0])
         self.assertTrue(row["topic_hash"].startswith("sha256:"))
 
+    def test_unknown_label_counts_as_unclassified(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            _write_jsonl(out / "manifest.jsonl", [
+                {"key": "k1", "kind": "qa", "ministry": "X", "asker_details": [{"name": "A"}], "asker_entity_ids": ["PERSON_aaa"], "askers": ["A"]},
+                {"key": "k2", "kind": "qa", "ministry": "X", "asker_details": [{"name": "A"}], "asker_entity_ids": ["PERSON_aaa"], "askers": ["A"]},
+                {"key": "k3", "kind": "qa", "ministry": "X", "asker_details": [{"name": "A"}], "asker_entity_ids": ["PERSON_aaa"], "askers": ["A"]},
+            ])
+            _write_jsonl(out / "analysis_discourse.jsonl", [
+                {"key": "k1", "label": "ACCEPTED", "classifier": "regex_v2"},
+                {"key": "k2", "label": "UNCLASSIFIED", "classifier": "regex_v2"},
+                {"key": "k3", "label": "FUTURE_UNKNOWN_LABEL", "classifier": "regex_v2"},
+            ])
+            write_mp_summary(out, log_fn=lambda *_: None)
+            row = json.loads((out / "mp_summary.jsonl").read_text().splitlines()[0])
+        self.assertEqual(row["unclassified_count"], 2)
+        self.assertEqual(row["substantive_count"], 1)
+        self.assertEqual(row["evasive_count"], 0)
+        self.assertEqual(
+            row["substantive_count"] + row["evasive_count"] + row["unclassified_count"],
+            row["questions_asked"],
+        )
+        self.assertEqual(row["evasion_rate_classified"], 0.0)
+        self.assertEqual(row["tiers_seen"], {"regex_v2": 1})
+        self.assertTrue(row["rate_publishable"])
+
 
 class MinistrySummaryTests(unittest.TestCase):
 
@@ -262,6 +288,36 @@ class MinistrySummaryTests(unittest.TestCase):
             row = json.loads((out / "ministry_summary_qa.jsonl").read_text().splitlines()[0])
         self.assertIsNone(row["evasion_rate_classified"])
         self.assertEqual(row["records_classified"], 0)
+
+    def test_unknown_label_counts_as_unclassified_qa_and_committee(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            _write_jsonl(out / "manifest.jsonl", [
+                {"key": "q1", "kind": "qa", "ministry": "X", "askers": ["A"]},
+                {"key": "q2", "kind": "qa", "ministry": "X", "askers": ["A"]},
+                {"key": "q3", "kind": "qa", "ministry": "X", "askers": ["A"]},
+                {"key": "c1", "kind": "committee_report", "house": "Lok Sabha", "committee_slug": "fin", "report_type": "action_taken"},
+                {"key": "c2", "kind": "committee_report", "house": "Lok Sabha", "committee_slug": "fin", "report_type": "action_taken"},
+                {"key": "c3", "kind": "committee_report", "house": "Lok Sabha", "committee_slug": "fin", "report_type": "action_taken"},
+            ])
+            _write_jsonl(out / "analysis_discourse.jsonl", [
+                {"key": "q1", "label": "ACCEPTED", "classifier": "regex_v2"},
+                {"key": "q2", "label": "UNCLASSIFIED", "classifier": "regex_v2"},
+                {"key": "q3", "label": "FUTURE_UNKNOWN_LABEL", "classifier": "regex_v2"},
+                {"key": "c1", "label": "ACCEPTED", "classifier": "regex_v2"},
+                {"key": "c2", "label": "UNCLASSIFIED", "classifier": "regex_v2"},
+                {"key": "c3", "label": "FUTURE_UNKNOWN_LABEL", "classifier": "regex_v2"},
+            ])
+            write_ministry_summary(out, log_fn=lambda *_: None)
+            qa_row = json.loads((out / "ministry_summary_qa.jsonl").read_text().splitlines()[0])
+            cm_row = json.loads((out / "ministry_summary_committee.jsonl").read_text().splitlines()[0])
+        for row in (qa_row, cm_row):
+            self.assertEqual(row["records_unclassified"], 2)
+            self.assertEqual(row["records_classified"], 1)
+            self.assertEqual(row["records_classified"] + row["records_unclassified"], row["records_total"])
+            self.assertEqual(row["evasion_rate_classified"], 0.0)
+            self.assertEqual(row["tiers_seen"], {"regex_v2": 1})
+            self.assertTrue(row["rate_publishable"])
 
 
 if __name__ == "__main__":
