@@ -208,14 +208,117 @@ class MergeFragmentsTests(unittest.TestCase):
 
 class SurfaceTests(unittest.TestCase):
 
-    def test_all_five_are_registered(self):
+    def test_all_nine_are_registered(self):
         choices = build_parser()._subparsers._group_actions[0].choices
         for name in (
-            "normalize-names", "check-pooling", "check-units",
-            "check-claims", "merge-fragments",
+            "normalize-names",
+            "check-coverage",
+            "check-pooling",
+            "check-exclusion",
+            "check-units",
+            "check-variable",
+            "check-vintage",
+            "check-claims",
+            "merge-fragments",
         ):
             with self.subTest(command=name):
                 self.assertIn(name, choices)
+
+
+class NewGateCliTests(unittest.TestCase):
+
+    def test_check_coverage_exit_codes_and_refusals(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = _write(tmp, "bad.jsonl", '{"d":"E","found":95,"expected":100}\n{"d":"W","found":20,"expected":100}\n')
+            out, code = _run(["check-coverage", bad, "--stratum-key", "d"])
+            self.assertEqual(code, 1)
+            self.assertFalse(json.loads(out)["ok"])
+
+            good = _write(tmp, "good.jsonl", '{"d":"E","found":95,"expected":100}\n{"d":"W","found":85,"expected":100}\n')
+            out, code = _run(["check-coverage", good, "--stratum-key", "d"])
+            self.assertEqual(code, 0)
+            self.assertTrue(json.loads(out)["ok"])
+
+        _, err, code = GateRefusesUnusableInputTests._run_gate(
+            ["check-coverage", "unused.jsonl", "--stratum-key", "d", "--min-share", "nan"]
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("--min-share", err)
+
+    def test_check_exclusion_exit_codes_and_empty_dropped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            kept = _write(tmp, "kept.jsonl", '{"v":0.06}\n')
+            dropped = _write(tmp, "drop.jsonl", '{"v":0.409}\n')
+            empty_drop = _write(tmp, "empty.jsonl", "")
+
+            out, code = _run(["check-exclusion", "--kept", kept, "--dropped", dropped, "--measure-key", "v"])
+            self.assertEqual(code, 1)
+            self.assertEqual(json.loads(out)["bound"], "lower_bound")
+
+            out, code = _run([
+                "check-exclusion", "--kept", kept, "--dropped", dropped,
+                "--measure-key", "v", "--expected-bound", "lower_bound",
+            ])
+            self.assertEqual(code, 0)
+            self.assertTrue(json.loads(out)["ok"])
+
+            out, code = _run(["check-exclusion", "--kept", kept, "--dropped", empty_drop, "--measure-key", "v"])
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(out)["direction"], "no_exclusions")
+
+        _, err, code = GateRefusesUnusableInputTests._run_gate([
+            "check-exclusion", "--kept", "k.jsonl", "--dropped", "d.jsonl",
+            "--measure-key", "v", "--tolerance", "nan",
+        ])
+        self.assertEqual(code, 1)
+        self.assertIn("--tolerance", err)
+
+    def test_check_variable_stacked_and_per_wave(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stacked = _write(
+                tmp, "panel.jsonl",
+                '{"yr":"2001","pop":10}\n{"yr":"2011","lib":1}\n',
+            )
+            out, code = _run(["check-variable", stacked, "--variable", "lib", "--wave-key", "yr"])
+            self.assertEqual(code, 1)
+            self.assertEqual(json.loads(out)["not_asked_waves"], ["2001"])
+
+            w1 = _write(tmp, "w1.jsonl", '{"lib":0}\n')
+            w2 = _write(tmp, "w2.jsonl", '{"lib":2}\n')
+            out, code = _run(["check-variable", "--variable", "lib", "--wave", f"2011={w1}", "--wave", f"2021={w2}"])
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(out)["asked_zero_waves"], ["2011"])
+
+            bad_row = _write(tmp, "bad_row.jsonl", '{"pop":1}\n')
+            _, err, code = GateRefusesUnusableInputTests._run_gate(
+                ["check-variable", bad_row, "--variable", "lib", "--wave-key", "yr"]
+            )
+            self.assertEqual(code, 1)
+            self.assertIn("lacks a non-empty", err)
+
+    def test_check_vintage_file_and_frame_flags(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            vf = _write(
+                tmp, "v.jsonl",
+                '{"name":"a","vintage":"2021-22"}\n{"name":"b","vintage":"2022-23"}\n',
+            )
+            out, code = _run(["check-vintage", vf, "--max-gap-years", "1", "--breaks", "2022-23"])
+            self.assertEqual(code, 1)
+            self.assertEqual(json.loads(out)["crossed_breaks"], ["2022-23"])
+
+            out, code = _run([
+                "check-vintage",
+                "--frame", "a=2024@lgd_2024",
+                "--frame", "b=2024-25@lgd_2024",
+            ])
+            self.assertEqual(code, 0)
+            self.assertTrue(json.loads(out)["ok"])
+
+        _, err, code = GateRefusesUnusableInputTests._run_gate(
+            ["check-vintage", "--frame", "badspec"]
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("invalid --frame", err)
 
 
 if __name__ == "__main__":

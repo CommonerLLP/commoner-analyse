@@ -407,7 +407,7 @@ def _finite(text: str) -> float:
     return value
 
 
-def _read_gate_rows(path: Path) -> list[dict]:
+def _read_gate_rows(path: Path, *, allow_empty: bool = False) -> list[dict]:
     """Read a JSONL gate input, refusing anything the gate cannot evaluate.
 
     `textparse.read_jsonl` answers an absent file with an empty list and drops
@@ -429,7 +429,7 @@ def _read_gate_rows(path: Path) -> list[dict]:
             if not isinstance(row, dict):
                 raise SystemExit(f"{path}:{number}: line is not a JSON object")
             rows.append(row)
-    if not rows:
+    if not rows and not allow_empty:
         raise SystemExit(f"{path}: no rows to check")
     return rows
 
@@ -470,6 +470,136 @@ def check_units_cmd(args: argparse.Namespace) -> None:
     print(json.dumps({"ok": verdict.ok, "reason": verdict.reason, **verdict.detail}, indent=2))
     if not verdict.ok:
         raise SystemExit(1)
+
+
+def _emit_verdict(verdict) -> None:
+    print(json.dumps({"ok": verdict.ok, "reason": verdict.reason, **verdict.detail}, indent=2))
+    if not verdict.ok:
+        raise SystemExit(1)
+
+
+def check_coverage_cmd(args: argparse.Namespace) -> None:
+    from .inference_gates import build_coverage_verdict
+
+    if not math.isfinite(args.min_share) or args.min_share < 0.0 or args.min_share > 1.0:
+        raise SystemExit("check-coverage: --min-share must be a finite number in [0.0, 1.0]")
+    if args.max_spread is not None and (not math.isfinite(args.max_spread) or args.max_spread < 0.0):
+        raise SystemExit("check-coverage: --max-spread must be a non-negative finite number")
+    rows = _read_gate_rows(Path(args.file))
+    verdict = build_coverage_verdict(
+        rows,
+        stratum_key=args.stratum_key,
+        found_key=args.found_key,
+        expected_key=args.expected_key,
+        min_share=args.min_share,
+        max_spread=args.max_spread,
+    )
+    _emit_verdict(verdict)
+
+
+def check_exclusion_cmd(args: argparse.Namespace) -> None:
+    from .inference_gates import build_exclusion_verdict
+
+    if not math.isfinite(args.tolerance) or args.tolerance < 0.0:
+        raise SystemExit("check-exclusion: --tolerance must be a non-negative finite number")
+    if args.max_abs_shift is not None and (
+        not math.isfinite(args.max_abs_shift) or args.max_abs_shift < 0.0
+    ):
+        raise SystemExit("check-exclusion: --max-abs-shift must be a non-negative finite number")
+    kept = _read_gate_rows(Path(args.kept))
+    dropped = _read_gate_rows(Path(args.dropped), allow_empty=True)
+    verdict = build_exclusion_verdict(
+        kept,
+        dropped,
+        measure_key=args.measure_key,
+        tolerance=args.tolerance,
+        max_abs_shift=args.max_abs_shift,
+        expected_bound=args.expected_bound,
+        allow_missing=args.allow_missing,
+    )
+    _emit_verdict(verdict)
+
+
+def check_variable_cmd(args: argparse.Namespace) -> None:
+    from .inference_gates import build_instrument_verdict
+
+    if not math.isfinite(args.max_withheld_share) or args.max_withheld_share < 0.0 or args.max_withheld_share > 1.0:
+        raise SystemExit("check-variable: --max-withheld-share must be a finite number in [0.0, 1.0]")
+    if args.file and args.wave:
+        raise SystemExit("check-variable: pass FILE with --wave-key or --wave NAME=FILE, not both")
+    if not args.file and not args.wave:
+        raise SystemExit("check-variable: pass FILE with --wave-key or at least one --wave NAME=FILE")
+
+    waves: dict[str, list[dict]] = {}
+    if args.file:
+        if not args.wave_key or not args.wave_key.strip():
+            raise SystemExit("check-variable: --wave-key is required when passing FILE")
+        rows = _read_gate_rows(Path(args.file))
+        for idx, row in enumerate(rows, start=1):
+            wave_val = row.get(args.wave_key)
+            if wave_val is None or (isinstance(wave_val, str) and not wave_val.strip()):
+                raise SystemExit(
+                    f"check-variable: {args.file}: row {idx} lacks a non-empty {args.wave_key!r}"
+                )
+            waves.setdefault(str(wave_val).strip(), []).append(row)
+    else:
+        for spec in args.wave:
+            name, sep, path_str = spec.partition("=")
+            if not sep or not name.strip() or not path_str.strip():
+                raise SystemExit(f"check-variable: invalid --wave {spec!r}; expected NAME=FILE")
+            wave_name = name.strip()
+            if wave_name in waves:
+                raise SystemExit(f"check-variable: duplicate --wave {wave_name!r}")
+            waves[wave_name] = _read_gate_rows(Path(path_str.strip()), allow_empty=True)
+
+    verdict = build_instrument_verdict(
+        waves,
+        variable=args.variable,
+        required_waves=_split_csv(args.required_waves),
+        max_withheld_share=args.max_withheld_share,
+    )
+    _emit_verdict(verdict)
+
+
+def check_vintage_cmd(args: argparse.Namespace) -> None:
+    from .inference_gates import FrameVintage, build_vintage_verdict
+
+    if args.max_gap_years < 0:
+        raise SystemExit("check-vintage: --max-gap-years must be a non-negative integer")
+    if args.file and args.frame:
+        raise SystemExit("check-vintage: pass FILE or --frame NAME=VINTAGE[@BOUNDARY], not both")
+    if not args.file and not args.frame:
+        raise SystemExit("check-vintage: pass FILE or repeated --frame NAME=VINTAGE[@BOUNDARY]")
+
+    frames: list[FrameVintage | dict] = []
+    if args.file:
+        frames = _read_gate_rows(Path(args.file))
+    else:
+        for spec in args.frame:
+            name, sep, rest = spec.partition("=")
+            if not sep or not name.strip() or not rest.strip():
+                raise SystemExit(
+                    f"check-vintage: invalid --frame {spec!r}; expected NAME=VINTAGE[@BOUNDARY]"
+                )
+            boundary: str | None = None
+            vintage = rest.strip()
+            if "@" in vintage:
+                vintage_part, _, boundary_part = vintage.partition("@")
+                if not vintage_part.strip() or not boundary_part.strip():
+                    raise SystemExit(
+                        f"check-vintage: invalid --frame {spec!r}; expected NAME=VINTAGE[@BOUNDARY]"
+                    )
+                vintage = vintage_part.strip()
+                boundary = boundary_part.strip()
+            frames.append(FrameVintage(name=name.strip(), vintage=vintage, boundary=boundary))
+
+    verdict = build_vintage_verdict(
+        frames,
+        max_gap_years=args.max_gap_years,
+        breaks=_split_csv(args.breaks) or (),
+        require_same_boundary=not args.allow_different_boundaries,
+    )
+    _emit_verdict(verdict)
 
 
 def check_claims_cmd(args: argparse.Namespace) -> None:
@@ -932,6 +1062,78 @@ def build_parser() -> argparse.ArgumentParser:
     cu.add_argument("file", help="JSONL file, one row per line")
     cu.add_argument("--unit-key", required=True, help="Field naming the unit, e.g. 'shrid2'")
     cu.set_defaults(func=check_units_cmd)
+
+    ccov = sub.add_parser(
+        "check-coverage",
+        help="Refuse pooling across strata with uneven extraction completeness",
+        description=(
+            "Inference gate 1. Refuses if any stratum falls below --min-share, "
+            "spread exceeds --max-spread, or stratum counts are missing/invalid. "
+            "Exits non-zero on a refusal."
+        ),
+    )
+    ccov.add_argument("file", help="JSONL file of per-stratum completeness rows")
+    ccov.add_argument("--stratum-key", required=True, help="Field naming the stratum, e.g. 'district'")
+    ccov.add_argument("--found-key", default="found", help="Field with observed count (default: found)")
+    ccov.add_argument("--expected-key", default="expected", help="Field with expected count (default: expected)")
+    ccov.add_argument("--min-share", type=float, default=0.8, help="Minimum found/expected share per stratum (default: 0.8)")
+    ccov.add_argument("--max-spread", type=float, default=None, help="Maximum allowed spread across strata")
+    ccov.set_defaults(func=check_coverage_cmd)
+
+    cexc = sub.add_parser(
+        "check-exclusion",
+        help="Measure whether join-dropped rows bias the kept estimate",
+        description=(
+            "Inference gate 3. Compares kept vs join-dropped rows on --measure-key "
+            "and reports whether kept is a lower_bound, upper_bound, or neutral. "
+            "Exits non-zero on refusal."
+        ),
+    )
+    cexc.add_argument("--kept", required=True, help="JSONL file of kept rows")
+    cexc.add_argument("--dropped", required=True, help="JSONL file of join-dropped rows")
+    cexc.add_argument("--measure-key", required=True, help="Numeric or boolean outcome field")
+    cexc.add_argument("--tolerance", type=float, default=0.0, help="Deadband around zero mean delta (default: 0.0)")
+    cexc.add_argument("--max-abs-shift", type=float, default=None, help="Maximum allowed |combined_mean - kept_mean|")
+    cexc.add_argument(
+        "--expected-bound",
+        choices=("lower_bound", "upper_bound", "neutral"),
+        default=None,
+        help="Expected direction of bias (lower_bound, upper_bound, or neutral)",
+    )
+    cexc.add_argument("--allow-missing", action="store_true", help="Allow unmeasured rows if at least one row is measured")
+    cexc.set_defaults(func=check_exclusion_cmd)
+
+    cvar = sub.add_parser(
+        "check-variable",
+        help="Distinguish not_asked from asked_zero and asked_withheld across waves",
+        description=(
+            "Inference gate 5. Reads a stacked JSONL file with --wave-key or "
+            "repeated --wave NAME=FILE pairs, and refuses when a variable is "
+            "not_asked or withheld above --max-withheld-share."
+        ),
+    )
+    cvar.add_argument("file", nargs="?", help="Optional stacked JSONL file (requires --wave-key)")
+    cvar.add_argument("--variable", required=True, help="Variable name to audit across waves")
+    cvar.add_argument("--wave-key", help="Field naming the wave in FILE")
+    cvar.add_argument("--wave", action="append", default=[], help="Wave input as NAME=FILE (repeatable)")
+    cvar.add_argument("--required-waves", help="Comma-separated wave names that must all be present")
+    cvar.add_argument("--max-withheld-share", type=float, default=0.0, help="Maximum allowed withheld share per wave (default: 0.0)")
+    cvar.set_defaults(func=check_variable_cmd)
+
+    cvin = sub.add_parser(
+        "check-vintage",
+        help="Refuse silent cross-vintage, cross-break, or cross-boundary joins",
+        description=(
+            "Inference gate 6. Reads a JSONL file of {name, vintage[, boundary]} rows "
+            "or repeated --frame NAME=VINTAGE[@BOUNDARY] flags. Exits non-zero on refusal."
+        ),
+    )
+    cvin.add_argument("file", nargs="?", help="Optional JSONL file of frame vintage records")
+    cvin.add_argument("--frame", action="append", default=[], help="Frame spec as NAME=VINTAGE[@BOUNDARY] (repeatable)")
+    cvin.add_argument("--max-gap-years", type=int, default=0, help="Maximum allowed gap in years (default: 0)")
+    cvin.add_argument("--breaks", help="Comma-separated structural-break years/vintages")
+    cvin.add_argument("--allow-different-boundaries", action="store_true", help="Do not require matching boundary labels")
+    cvin.set_defaults(func=check_vintage_cmd)
 
     ck = sub.add_parser(
         "check-claims",
