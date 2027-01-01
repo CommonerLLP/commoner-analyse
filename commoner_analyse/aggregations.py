@@ -236,7 +236,7 @@ def write_mp_summary(
         labels: Counter = actor["label_distribution"]
         substantive = sum(labels[l] for l in labels if l in _SUBSTANTIVE)
         evasive = sum(labels[l] for l in labels if l in _EVASIVE)
-        unclassified = labels.get("UNCLASSIFIED", 0)
+        unclassified = sum(c for l, c in labels.items() if label_function(l) == "unclassified")
         classified = substantive + evasive
         evasion_rate = round(evasive / classified, 4) if classified else None
         most_common_party = actor["parties_seen"].most_common(1)
@@ -398,7 +398,7 @@ def write_ministry_summary(
             labels: Counter = grp["label_distribution"]
             substantive = sum(labels[l] for l in labels if l in _SUBSTANTIVE)
             evasive = sum(labels[l] for l in labels if l in _EVASIVE)
-            unclassified = labels.get("UNCLASSIFIED", 0)
+            unclassified = sum(c for l, c in labels.items() if label_function(l) == "unclassified")
             classified = substantive + evasive
             evasion_rate = round(evasive / classified, 4) if classified else None
             per_evasion_share: dict[str, float] = {}

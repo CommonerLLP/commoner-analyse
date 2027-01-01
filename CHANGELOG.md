@@ -11,6 +11,15 @@ researchers who pin a tag and want to know what they are pinning to.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`unclassified_count` and `records_unclassified` now count unknown labels.**
+  `write_mp_summary` and `write_ministry_summary` previously counted only literal
+  `"UNCLASSIFIED"`, while `label_function` already mapped unknown labels to
+  `"unclassified"`. An unknown label in `analysis_discourse.jsonl` therefore
+  left `records_classified + records_unclassified` below `records_total`. Both
+  summarisers now sum via `label_function(label) == "unclassified"`.
+
 ## [2.8.4] — 2026-12-30
 
 ### Changed
